@@ -1,6 +1,7 @@
 using Integration.BusinessLogics.Nps.Models;
 using Mediator;
 using Microsoft.Extensions.Logging;
+using Nibbs.Nps.Integration.Diagnostics;
 using Nibbs.Nps.Integration.Exceptions;
 using Nibbs.Nps.Integration.Inbound;
 
@@ -31,9 +32,10 @@ public sealed class ProcessInboundNpsMessageCommandHandler(
             var result = await webhookProcessor.ProcessAsync(command.RawXml, cancellationToken);
 
             logger.LogInformation(
-                "Accepted inbound NPS {MessageType} message on {Source} " +
-                "({PlainXmlLength} chars decrypted, {HandlerCount} handler(s) invoked).",
-                result.MessageType, command.Source, result.PlainXml.Length, result.HandlerCount);
+                "Accepted inbound NPS {MessageType} request {RequestId} on {Source} " +
+                "({PlainXmlLength} chars decrypted, {HandlerCount} handler(s) invoked); answering HTTP 200.",
+                result.MessageType, result.MessageId ?? NpsPayloadLog.UnknownRequestId, command.Source,
+                result.PlainXml.Length, result.HandlerCount);
 
             return new NpsWebhookProcessingResult(
                 Accepted: true,

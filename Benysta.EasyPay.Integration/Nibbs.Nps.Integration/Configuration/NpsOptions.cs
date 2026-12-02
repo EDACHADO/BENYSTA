@@ -65,4 +65,17 @@ public class NpsOptions
     /// When true, inbound message signatures are validated after decryption. Default true.
     /// </summary>
     public bool ValidateInboundSignatures { get; set; } = true;
+
+    /// <summary>
+    /// When true, the encrypted request and response bodies exchanged with NIBSS are logged at
+    /// Information level, tagged with the message's MsgId: outbound requests and the switch's
+    /// replies, and inbound webhook bodies as received. Default false.
+    /// </summary>
+    /// <remarks>
+    /// Only fully encrypted bodies are written; anything else is logged by length only, so
+    /// customer data never reaches the log in the clear. Inbound bodies and the switch's
+    /// replies are encrypted to the institution key, so anyone holding that private key can
+    /// decrypt those entries: treat the log with the same care as the key.
+    /// </remarks>
+    public bool LogEncryptedPayloads { get; set; }
 }
