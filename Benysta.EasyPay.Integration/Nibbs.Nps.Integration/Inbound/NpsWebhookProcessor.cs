@@ -1,11 +1,13 @@
 using System.Reflection;
 using System.Xml;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Nibbs.Nps.Integration.Abstractions;
 using Nibbs.Nps.Integration.Configuration;
 using Nibbs.Nps.Integration.Constants;
 using Nibbs.Nps.Integration.Cryptography;
+using Nibbs.Nps.Integration.Diagnostics;
 using Nibbs.Nps.Integration.Exceptions;
 using Nibbs.Nps.Integration.Serialization;
 
@@ -40,28 +42,33 @@ public interface INpsWebhookProcessor
 /// <param name="HandlerCount">How many registered handlers were invoked.</param>
 /// <param name="WasEncrypted">Whether the payload arrived encrypted.</param>
 /// <param name="SignatureValidated">Whether an XMLDSIG signature was present and verified.</param>
+/// <param name="MessageId">The message's MsgId (its unique request id), or null when it has none.</param>
 public sealed record NpsWebhookResult(
     NpsMessageType MessageType,
     string PlainXml,
     INpsDocument? Document,
     int HandlerCount,
     bool WasEncrypted,
-    bool SignatureValidated);
+    bool SignatureValidated,
+    string MessageId = null);
 
 public class NpsWebhookProcessor : INpsWebhookProcessor
 {
     private readonly INpsKeyProvider _keys;
     private readonly NpsOptions _options;
     private readonly IServiceProvider _serviceProvider;
+    private readonly ILogger<NpsWebhookProcessor> _logger;
 
     public NpsWebhookProcessor(
         INpsKeyProvider keys,
         IOptions<NpsOptions> options,
-        IServiceProvider serviceProvider)
+        IServiceProvider serviceProvider,
+        ILogger<NpsWebhookProcessor> logger)
     {
         _keys = keys;
         _options = options.Value;
         _serviceProvider = serviceProvider;
+        _logger = logger;
     }
 
     public async Task<NpsWebhookResult> ProcessAsync(string rawXml, CancellationToken cancellationToken = default)
@@ -80,6 +87,7 @@ public class NpsWebhookProcessor : INpsWebhookProcessor
         }
         catch (XmlException ex)
         {
+            LogReceived(rawXml, NpsPayloadLog.UnknownRequestId);
             throw new NpsSecurityException("The inbound webhook body is not well-formed XML.", ex);
         }
 
@@ -88,7 +96,21 @@ public class NpsWebhookProcessor : INpsWebhookProcessor
         //    plaintext content in place. NIBSS uses AES-256-GCM for pushes; AES-256-CBC
         //    is handled as well. Returns false when the message arrived unencrypted
         //    (e.g. schema-validation sandboxes).
-        var wasEncrypted = NpsXmlEncryptor.DecryptDocument(document, _keys.GetInstitutionPrivateKey());
+        bool wasEncrypted;
+        try
+        {
+            wasEncrypted = NpsXmlEncryptor.DecryptDocument(document, _keys.GetInstitutionPrivateKey());
+        }
+        catch (NpsSecurityException)
+        {
+            // Keep the undecryptable body: it is what NIBSS needs to investigate a key mismatch.
+            LogReceived(rawXml, NpsPayloadLog.UnknownRequestId);
+            throw;
+        }
+
+        // The MsgId sits inside the encrypted business element, so it is only readable now.
+        var requestId = NpsPayloadLog.FindMessageId(document);
+        LogReceived(rawXml, requestId ?? NpsPayloadLog.UnknownRequestId);
 
         // 3. Verify authenticity and integrity: the enveloped RSA-SHA256 signature sits
         //    OUTSIDE the encrypted block but was computed over the plaintext document,
@@ -133,7 +155,19 @@ public class NpsWebhookProcessor : INpsWebhookProcessor
             handlerCount = await DispatchAsync(typedDocument, context, cancellationToken).ConfigureAwait(false);
         }
 
-        return new NpsWebhookResult(messageType, plainXml, typedDocument, handlerCount, wasEncrypted, signatureValidated);
+        return new NpsWebhookResult(
+            messageType, plainXml, typedDocument, handlerCount, wasEncrypted, signatureValidated, requestId);
+    }
+
+    /// <summary>Logs the inbound body exactly as received; only an encrypted body is written in full.</summary>
+    private void LogReceived(string rawXml, string requestId)
+    {
+        if (!_options.LogEncryptedPayloads)
+            return;
+
+        _logger.LogInformation(
+            "NPS inbound request {RequestId} received: {EncryptedRequest}",
+            requestId, NpsPayloadLog.Describe(rawXml));
     }
 
     private static bool HasSignature(XmlDocument document)

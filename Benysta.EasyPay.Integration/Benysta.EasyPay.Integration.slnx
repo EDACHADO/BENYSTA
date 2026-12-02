@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/IntegrationPlugins/">
+    <Project Path="Nibbs.Nps.Integration.Tests/Nibbs.Nps.Integration.Tests.csproj" />
     <Project Path="Nibbs.Nps.Integration/Nibbs.Nps.Integration.csproj" Id="810da71e-5f7f-473a-851b-d4d4cd5560b7" />
   </Folder>
   <Folder Name="/Services/">

@@ -1,8 +1,11 @@
+using System.Diagnostics;
 using System.Text;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Nibbs.Nps.Integration.Abstractions;
 using Nibbs.Nps.Integration.Configuration;
 using Nibbs.Nps.Integration.Constants;
+using Nibbs.Nps.Integration.Diagnostics;
 using Nibbs.Nps.Integration.Exceptions;
 using Nibbs.Nps.Integration.Messages.Acmt;
 using Nibbs.Nps.Integration.Messages.Admi;
@@ -17,12 +20,18 @@ public class NpsApiClient : INpsApiClient
     private readonly HttpClient _httpClient;
     private readonly INpsMessageProtector _protector;
     private readonly NpsOptions _options;
+    private readonly ILogger<NpsApiClient> _logger;
 
-    public NpsApiClient(HttpClient httpClient, INpsMessageProtector protector, IOptions<NpsOptions> options)
+    public NpsApiClient(
+        HttpClient httpClient,
+        INpsMessageProtector protector,
+        IOptions<NpsOptions> options,
+        ILogger<NpsApiClient> logger)
     {
         _httpClient = httpClient;
         _protector = protector;
         _options = options.Value;
+        _logger = logger;
     }
 
     public Task<NpsResponse> SendCreditTransferAsync(Pacs008Document message, CancellationToken cancellationToken = default)
@@ -59,13 +68,59 @@ public class NpsApiClient : INpsApiClient
 
         var info = NpsMessageTypeInfo.For(messageType);
         var payload = _options.ProtectOutboundMessages ? _protector.Protect(plainXml) : plainXml;
+        var uri = BuildUri(info.EndpointFamily);
+        var requestId = NpsPayloadLog.FindMessageId(plainXml) ?? NpsPayloadLog.UnknownRequestId;
 
+        if (_options.LogEncryptedPayloads)
+        {
+            _logger.LogInformation(
+                "NPS outbound {MessageType} request {RequestId} to {Endpoint}: {EncryptedRequest}",
+                messageType, requestId, uri.AbsolutePath, NpsPayloadLog.Describe(payload));
+        }
+
+        var startedAt = Stopwatch.GetTimestamp();
         using var content = new StringContent(payload, Encoding.UTF8, "application/xml");
-        using var response = await _httpClient
-            .PostAsync(BuildUri(info.EndpointFamily), content, cancellationToken)
-            .ConfigureAwait(false);
+        HttpResponseMessage httpResponse;
+        try
+        {
+            httpResponse = await _httpClient.PostAsync(uri, content, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
+        {
+            // Close the request/response pair in the log, then let the caller handle the failure.
+            LogNoResponse(ex, messageType, requestId, startedAt);
+            throw;
+        }
 
-        return await ReadResponseAsync(response, cancellationToken).ConfigureAwait(false);
+        using (httpResponse)
+        {
+            var rawBody = await httpResponse.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+
+            // Logged before any parsing, so a malformed reply (a proxy's HTML error page, a
+            // broken signature) is still on record when the parse below throws.
+            if (_options.LogEncryptedPayloads)
+            {
+                _logger.LogInformation(
+                    "NPS outbound {MessageType} response {RequestId}: HTTP {StatusCode} after {ElapsedMs} ms: {EncryptedResponse}",
+                    messageType, requestId, (int)httpResponse.StatusCode,
+                    (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds,
+                    NpsPayloadLog.Describe(rawBody));
+            }
+
+            return BuildResponse(httpResponse, rawBody);
+        }
+    }
+
+    private void LogNoResponse(Exception exception, NpsMessageType messageType, string requestId, long startedAt)
+    {
+        if (!_options.LogEncryptedPayloads)
+            return;
+
+        _logger.LogWarning(
+            "NPS outbound {MessageType} response {RequestId}: no response after {ElapsedMs} ms ({ErrorType})",
+            messageType, requestId,
+            (long)Stopwatch.GetElapsedTime(startedAt).TotalMilliseconds,
+            exception.GetType().Name);
     }
 
     public async Task<string> GetParticipantsAsync(CancellationToken cancellationToken = default)
@@ -88,10 +143,8 @@ public class NpsApiClient : INpsApiClient
         return new Uri($"{_options.BaseUrl.TrimEnd('/')}/{relativePath}", UriKind.Absolute);
     }
 
-    private async Task<NpsResponse> ReadResponseAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    private NpsResponse BuildResponse(HttpResponseMessage response, string rawBody)
     {
-        var rawBody = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-
         string plainBody = null;
         Admi002Document? rejection = null;
 
