@@ -78,4 +78,15 @@ public class NpsOptions
     /// decrypt those entries: treat the log with the same care as the key.
     /// </remarks>
     public bool LogEncryptedPayloads { get; set; }
+
+    /// <summary>
+    /// When true, each outbound request is also logged as plain XML just before it is signed
+    /// and encrypted, tagged with its MsgId. Default false.
+    /// </summary>
+    /// <remarks>
+    /// Personal data is masked: names, account numbers, BVN/NIN, narration and any field not
+    /// on a fixed allowlist of ids, timestamps, amounts, codes and bank codes are written as
+    /// "***". The structure is kept, so schema and routing problems can still be diagnosed.
+    /// </remarks>
+    public bool LogMaskedPlainRequests { get; set; }
 }
