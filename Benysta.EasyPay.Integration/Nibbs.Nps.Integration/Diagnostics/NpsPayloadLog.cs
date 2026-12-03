@@ -70,6 +70,151 @@ public static class NpsPayloadLog
         return $"(not logged: {payload.Length} chars, not fully encrypted)";
     }
 
+    /// <summary>The value written in place of a masked element text or attribute value.</summary>
+    public const string Mask = "***";
+
+    /// <summary>
+    /// Leaf elements whose values carry no personal data: message and transaction ids,
+    /// timestamps, amounts, counts, status and reason codes, and institution (bank) codes.
+    /// Every other element value is masked, so a new or unexpected field is masked by default.
+    /// </summary>
+    private static readonly HashSet<string> UnmaskedElements = new(StringComparer.Ordinal)
+    {
+        // Message and transaction identifiers.
+        "MsgId", "OrgnlMsgId", "OrgnlMsgNmId", "NameEnquiryMsgId", "Ref", "StsReqId",
+        "InstrId", "EndToEndId", "TxId", "PmtInfId",
+        "OrgnlInstrId", "OrgnlEndToEndId", "OrgnlTxId", "OrgnlPmtInfId",
+        // Timestamps and dates.
+        "CreDtTm", "OrgnlCreDtTm", "IntrBkSttlmDt", "ReqdExctnDt", "Dt", "RjctnDtTm",
+        // Amounts and counts.
+        "IntrBkSttlmAmt", "InstdAmt", "Amt", "CtrlSum", "NbOfTxs", "FixedCollectionAmount",
+        // Settlement, payment-type and status codes.
+        "SttlmMtd", "ClrChanl", "BtchBookg", "PmtMtd", "ChrgBr", "Cd", "Prtry",
+        "GrpSts", "TxSts", "StsId", "RjctgPtyRsn",
+        "ChannelCode", "AccountDesignation", "AccountTier", "RiskRating", "IdType", "PlcAndNm",
+        // Institution (not customer) identifiers.
+        "MmbId", "BICFI",
+    };
+
+    /// <summary>The only elements whose Ccy attribute is kept.</summary>
+    private static readonly HashSet<string> AmountElements = new(StringComparer.Ordinal)
+    {
+        "IntrBkSttlmAmt", "InstdAmt", "CtrlSum",
+    };
+
+    /// <summary>
+    /// Returns <paramref name="plainXml"/> with every value that could identify a customer
+    /// replaced by <see cref="Mask"/>: names, account numbers, BVN/NIN, narration, free text
+    /// and any unknown attribute. Structure, ids, amounts and codes are kept, which is what a
+    /// schema or routing problem needs. Anything that cannot be masked safely (not XML, a
+    /// DOCTYPE, a processing instruction) is logged by length only. Never throws: a logging
+    /// problem must not stop the message being sent.
+    /// </summary>
+    public static string MaskPersonalData(string plainXml)
+    {
+        if (string.IsNullOrEmpty(plainXml))
+            return "(empty)";
+
+        if (plainXml.Length > MaxLoggedPayloadChars)
+            return $"(not logged: {plainXml.Length} chars, over the {MaxLoggedPayloadChars}-char limit)";
+
+        if (TryLoad(plainXml) is not { } document || document.DocumentElement is null)
+            return $"(not logged: {plainXml.Length} chars, not XML)";
+
+        // A DOCTYPE can define entities and attribute defaults that carry data, and a processing
+        // instruction is free text; NPS messages use neither, so refuse rather than try to mask.
+        if (document.DocumentType is not null || document.SelectSingleNode("//processing-instruction()") is not null)
+            return $"(not logged: {plainXml.Length} chars, contains a DOCTYPE or processing instruction)";
+
+        // A namespace URI is free text the writer re-emits from the element itself, so it cannot
+        // be masked; a document using one NPS does not is withheld instead.
+        if (HasUnexpectedNamespace(document))
+            return $"(not logged: {plainXml.Length} chars, uses an unexpected XML namespace)";
+
+        try
+        {
+            foreach (XmlNode node in document.ChildNodes)
+            {
+                if (node is XmlComment comment)
+                    comment.Value = Mask;
+            }
+
+            MaskElement(document.DocumentElement, maskAll: false);
+            return NpsXmlSerializer.ToXmlString(document);
+        }
+        catch (Exception ex) when (ex is XmlException or ArgumentException or InvalidOperationException)
+        {
+            return $"(not logged: {plainXml.Length} chars, could not be masked: {ex.GetType().Name})";
+        }
+    }
+
+    private static void MaskElement(XmlElement element, bool maskAll)
+    {
+        // The SplmtryData party metadata blocks are free-form ([XmlAnyElement]): an element
+        // name there says nothing about its content, so everything beneath them is masked.
+        maskAll |= element.LocalName.EndsWith("Metadata", StringComparison.Ordinal);
+
+        foreach (XmlAttribute attribute in element.Attributes)
+        {
+            if (!IsSafeAttribute(attribute, element))
+                attribute.Value = Mask;
+        }
+
+        var keepText = !maskAll && UnmaskedElements.Contains(element.LocalName);
+        foreach (XmlNode child in element.ChildNodes)
+        {
+            switch (child)
+            {
+                case XmlElement nested:
+                    MaskElement(nested, maskAll);
+                    break;
+                case XmlComment comment:
+                    comment.Value = Mask;
+                    break;
+                case XmlCharacterData text when !keepText && !string.IsNullOrWhiteSpace(text.Value):
+                    text.Value = Mask;
+                    break;
+            }
+        }
+    }
+
+    private static bool IsSafeAttribute(XmlAttribute attribute, XmlElement owner)
+    {
+        // xml:space / xml:lang hold fixed vocabulary, and overwriting them makes the DOM throw.
+        if (attribute.Prefix == "xml")
+            return true;
+
+        // Namespace declarations: their URIs were checked by HasUnexpectedNamespace.
+        if (attribute.Prefix == "xmlns" || attribute.LocalName == "xmlns")
+            return true;
+
+        return attribute.LocalName == "Ccy" && AmountElements.Contains(owner.LocalName);
+    }
+
+    private static bool HasUnexpectedNamespace(XmlDocument document)
+    {
+        foreach (XmlElement element in document.GetElementsByTagName("*"))
+        {
+            if (!IsKnownNamespace(element.NamespaceURI))
+                return true;
+
+            foreach (XmlAttribute attribute in element.Attributes)
+            {
+                var isDeclaration = attribute.Prefix == "xmlns" || attribute.LocalName == "xmlns";
+                var uri = isDeclaration ? attribute.Value : attribute.NamespaceURI;
+                if (!IsKnownNamespace(uri))
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsKnownNamespace(string uri)
+        => uri.Length == 0
+            || uri.StartsWith("urn:iso:std:iso:20022:", StringComparison.Ordinal)
+            || uri.StartsWith("http://www.w3.org/", StringComparison.Ordinal);
+
     private static string Sanitize(string value)
     {
         var trimmed = value.Trim();

@@ -14,10 +14,12 @@ public class NpsApiClientLoggingTests
         bool logPayloads = true,
         HttpStatusCode statusCode = HttpStatusCode.OK,
         HttpMessageHandler handler = null,
-        bool protect = true)
+        bool protect = true,
+        bool logMaskedPlain = false)
     {
         var options = TestData.Options(logPayloads);
         options.ProtectOutboundMessages = protect;
+        options.LogMaskedPlainRequests = logMaskedPlain;
         var logger = new ListLogger<NpsApiClient>();
         var client = new NpsApiClient(
             new HttpClient(handler ?? new StubHandler(statusCode, responseBody)),
@@ -66,6 +68,37 @@ public class NpsApiClientLoggingTests
         var request = Assert.Single(logger.Entries, e => e.State.ContainsKey("EncryptedRequest"));
         Assert.StartsWith("(not logged:", (string)request.State["EncryptedRequest"]);
         Assert.Equal(TestData.MessageId, request.State["RequestId"]);
+    }
+
+    [Fact]
+    public async Task Logs_the_masked_plain_request_before_the_encrypted_one()
+    {
+        using var keys = new SingleKeyPairProvider();
+        var (client, logger) = CreateClient(keys, string.Empty, logMaskedPlain: true);
+
+        await client.SendRawAsync(NpsMessageType.Pacs008, TestData.PlainPacs008());
+
+        var plainIndex = logger.Entries.FindIndex(e => e.State.ContainsKey("MaskedPlainRequest"));
+        var encryptedIndex = logger.Entries.FindIndex(e => e.State.ContainsKey("EncryptedRequest"));
+        Assert.True(plainIndex >= 0 && plainIndex < encryptedIndex);
+
+        var plain = logger.Entries[plainIndex];
+        Assert.Equal(TestData.MessageId, plain.State["RequestId"]);
+        var body = (string)plain.State["MaskedPlainRequest"];
+        Assert.Contains(TestData.MessageId, body);
+        Assert.DoesNotContain(TestData.SyntheticAccountNumber, body);
+        Assert.DoesNotContain(TestData.SyntheticName, body);
+    }
+
+    [Fact]
+    public async Task Does_not_log_the_plain_request_unless_enabled()
+    {
+        using var keys = new SingleKeyPairProvider();
+        var (client, logger) = CreateClient(keys, string.Empty);
+
+        await client.SendRawAsync(NpsMessageType.Pacs008, TestData.PlainPacs008());
+
+        Assert.DoesNotContain(logger.Entries, e => e.State.ContainsKey("MaskedPlainRequest"));
     }
 
     private sealed class ThrowingHandler : HttpMessageHandler

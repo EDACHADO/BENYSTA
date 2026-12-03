@@ -67,9 +67,18 @@ public class NpsApiClient : INpsApiClient
         ArgumentException.ThrowIfNullOrWhiteSpace(plainXml);
 
         var info = NpsMessageTypeInfo.For(messageType);
+        var requestId = NpsPayloadLog.FindMessageId(plainXml) ?? NpsPayloadLog.UnknownRequestId;
+
+        // Logged before signing and encryption, so a request that fails to protect is on record too.
+        if (_options.LogMaskedPlainRequests)
+        {
+            _logger.LogInformation(
+                "NPS outbound {MessageType} request {RequestId} before encryption (personal data masked): {MaskedPlainRequest}",
+                messageType, requestId, NpsPayloadLog.MaskPersonalData(plainXml));
+        }
+
         var payload = _options.ProtectOutboundMessages ? _protector.Protect(plainXml) : plainXml;
         var uri = BuildUri(info.EndpointFamily);
-        var requestId = NpsPayloadLog.FindMessageId(plainXml) ?? NpsPayloadLog.UnknownRequestId;
 
         if (_options.LogEncryptedPayloads)
         {
