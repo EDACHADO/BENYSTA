@@ -160,7 +160,7 @@ public static class NpsPayloadLog
                 attribute.Value = Mask;
         }
 
-        var keepText = !maskAll && (UnmaskedElements.Contains(element.LocalName) || IsVerificationId(element));
+        var keepText = !maskAll && (UnmaskedElements.Contains(element.LocalName) || IsVerificationId(element) || IsInstitutionName(element));
         foreach (XmlNode child in element.ChildNodes)
         {
             switch (child)
@@ -184,6 +184,16 @@ public static class NpsPayloadLog
     /// </summary>
     private static bool IsVerificationId(XmlElement element)
         => element.LocalName == "Id" && element.ParentNode is XmlElement { LocalName: "Vrfctn" };
+
+    /// <summary>
+    /// acmt Assgnmt/(Cretr|Assgnr|Assgne)/Pty/Nm names the participating bank, not a customer.
+    /// Nm elsewhere (debtor, creditor, the party being verified) stays masked.
+    /// </summary>
+    private static bool IsInstitutionName(XmlElement element)
+        => element.LocalName == "Nm"
+            && element.ParentNode is XmlElement { LocalName: "Pty" } party
+            && party.ParentNode is XmlElement { LocalName: "Cretr" or "Assgnr" or "Assgne" } role
+            && role.ParentNode is XmlElement { LocalName: "Assgnmt" };
 
     private static bool IsSafeAttribute(XmlAttribute attribute, XmlElement owner)
     {

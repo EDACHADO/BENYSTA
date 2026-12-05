@@ -116,7 +116,7 @@ public class NpsPayloadMaskingTests
                 OriginalMessageId = TestData.MessageId,
                 OriginalCreationDateTime = "2026-12-03T10:00:00",
                 RequestingAgentId = "999998",
-                RequestingPartyName = "PIIPARTYNAME",
+                RequestingPartyName = "Requesting Test Bank", // an institution, shown in the log
                 Verified = true,
                 AccountNumber = "PIICREDITORACCT",
                 AccountName = "PIICREDITORACCTNAME",
