@@ -82,7 +82,7 @@ public static class NpsPayloadLog
     {
         // Message and transaction identifiers.
         "MsgId", "OrgnlMsgId", "OrgnlMsgNmId", "NameEnquiryMsgId", "Ref", "StsReqId",
-        "InstrId", "EndToEndId", "TxId", "PmtInfId",
+        "InstrId", "EndToEndId", "TxId", "PmtInfId", "OrgnlId",
         "OrgnlInstrId", "OrgnlEndToEndId", "OrgnlTxId", "OrgnlPmtInfId",
         // Timestamps and dates.
         "CreDtTm", "OrgnlCreDtTm", "IntrBkSttlmDt", "ReqdExctnDt", "Dt", "RjctnDtTm",
@@ -160,7 +160,7 @@ public static class NpsPayloadLog
                 attribute.Value = Mask;
         }
 
-        var keepText = !maskAll && UnmaskedElements.Contains(element.LocalName);
+        var keepText = !maskAll && (UnmaskedElements.Contains(element.LocalName) || IsVerificationId(element));
         foreach (XmlNode child in element.ChildNodes)
         {
             switch (child)
@@ -177,6 +177,13 @@ public static class NpsPayloadLog
             }
         }
     }
+
+    /// <summary>
+    /// acmt.023 Vrfctn/Id repeats the MsgId. Id is otherwise masked because the same name
+    /// carries account numbers (Acct/Id) and party identifiers, so only this parent is let through.
+    /// </summary>
+    private static bool IsVerificationId(XmlElement element)
+        => element.LocalName == "Id" && element.ParentNode is XmlElement { LocalName: "Vrfctn" };
 
     private static bool IsSafeAttribute(XmlAttribute attribute, XmlElement owner)
     {

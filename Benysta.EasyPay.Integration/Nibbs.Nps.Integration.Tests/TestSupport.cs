@@ -32,6 +32,7 @@ internal static class TestData
     {
         BaseUrl = "https://nps.example.test/nps",
         SourceId = "999999",
+        InstitutionName = "Test Bank",
         LogEncryptedPayloads = logPayloads,
     };
 
