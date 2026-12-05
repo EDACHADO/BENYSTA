@@ -77,6 +77,7 @@ var enquiry = messageFactory.CreateIdVerificationRequest(new NpsIdVerificationRe
 {
     AccountAgentId = "999012",
     AccountNumber = "1029384756",
+    PartyName = "Emmanuel Osod", // Vrfctn/PtyAndAcctId/Pty/Nm, mandatory per the NPS guide
 });
 await npsClient.SendIdVerificationRequestAsync(enquiry);
 ```
