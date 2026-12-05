@@ -88,6 +88,8 @@ public class NpsMessageFactory(IOptions<NpsOptions> options) : INpsMessageFactor
     public Acmt023Document CreateIdVerificationRequest(NpsIdVerificationRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Vrfctn/PtyAndAcctId/Pty/Nm is a mandatory field in the NPS guide.
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.PartyName, nameof(request.PartyName));
 
         var now = DateTime.UtcNow;
         var messageId = request.MessageId ?? NpsMessageIdGenerator.NewMessageId(options.Value.SourceId, now);
@@ -119,7 +121,7 @@ public class NpsMessageFactory(IOptions<NpsOptions> options) : INpsMessageFactor
                         Id = messageId,
                         PartyAndAccountId = new PartyAndAccountIdentification
                         {
-                            Party = string.IsNullOrEmpty(request.PartyName) ? null : new Party { Name = request.PartyName },
+                            Party = new Party { Name = request.PartyName },
                             Account = new CashAccount { Id = new AccountIdentification { Iban = request.AccountNumber } },
                         },
                     },
