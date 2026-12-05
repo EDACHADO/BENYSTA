@@ -74,6 +74,7 @@ public class Acmt023ConformanceTests
         var masked = NpsPayloadLog.MaskPersonalData(doc.OuterXml);
 
         Assert.Contains($"<Id>{msgId}</Id>", masked);
+        Assert.Contains($"<Nm>{TestData.Options().InstitutionName}</Nm>", masked); // bank names (Cretr, Assgnr) are shown
         Assert.DoesNotContain(TestData.SyntheticAccountNumber, masked);
         Assert.DoesNotContain(TestData.SyntheticName, masked);
     }
