@@ -120,6 +120,14 @@ public sealed class InboundIdVerificationReportHandler(
         log.ResolvedAccountName = NpsLogMapping.Fit(
             entry?.UpdatedPartyAndAccountId?.Party?.Name, NpsLogColumn.PartyName);
 
+        // A failed verification carries Rpt/Rsn (Cd e.g. "33", Prtry e.g. "Account number mismatch").
+        var reason = entry?.Verification == true ? null : entry?.Reason;
+        if (reason is not null)
+        {
+            log.RejectionReasonCode = NpsLogMapping.Fit(reason.Code, NpsLogColumn.Code);
+            log.ErrorMessage = string.IsNullOrWhiteSpace(reason.Proprietary) ? log.ErrorMessage : reason.Proprietary;
+        }
+
         // The guide carries the account holder's KYC block in the acmt.024 supplementary
         // data under CreditorInfo.
         var holder = kyc?.CreditorInfo ?? kyc?.DebtorInfo;
@@ -137,6 +145,8 @@ public sealed class InboundIdVerificationReportHandler(
             originalCreationDateTime = report.OriginalAssignment?.CreationDateTime,
             originalId = entry?.OriginalId,
             verified = entry?.Verification,
+            failureReasonCode = reason?.Code,
+            failureReason = reason?.Proprietary,
             accountNumber = entry?.OriginalPartyAndAccountId?.Account?.Id?.Iban,
             resolvedAccountName = entry?.UpdatedPartyAndAccountId?.Party?.Name,
             accountDesignation = holder?.AccountDesignation,

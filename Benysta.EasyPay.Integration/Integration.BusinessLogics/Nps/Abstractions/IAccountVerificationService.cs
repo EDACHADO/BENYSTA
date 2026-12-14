@@ -27,8 +27,12 @@ public interface IAccountVerificationService
 /// <param name="AccountName">The resolved name on the account; required when verified.</param>
 /// <param name="AccountHolderInfo">KYC block (AccountDesignation, IdType, IdValue, AccountTier); required when verified per the guide.</param>
 /// <param name="RiskRating">Optional risk rating shared in the supplementary block.</param>
+/// <param name="FailureReasonCode">acmt.024 Rpt/Rsn/Cd when not verified (e.g. "33").</param>
+/// <param name="FailureReason">acmt.024 Rpt/Rsn/Prtry when not verified (e.g. "Account number mismatch").</param>
 public sealed record AccountVerificationResult(
     bool Verified,
     string? AccountName = null,
     PartyVerificationInfo? AccountHolderInfo = null,
-    string? RiskRating = null);
+    string? RiskRating = null,
+    string? FailureReasonCode = null,
+    string? FailureReason = null);

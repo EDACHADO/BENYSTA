@@ -108,6 +108,8 @@ public sealed class SendIdVerificationReportCommandHandler(
             requestingBankCode = request.RequestingAgentId,
             accountNumber = request.AccountNumber,
             verified = request.Verified,
+            failureReasonCode = request.FailureReasonCode,
+            failureReason = request.FailureReason,
             resolvedAccountName = request.AccountName,
             accountDesignation = request.AccountHolderInfo?.AccountDesignation,
             idType = request.AccountHolderInfo?.IdType,

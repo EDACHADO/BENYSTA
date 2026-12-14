@@ -41,4 +41,10 @@ public class NpsIdVerificationReportRequest
 
     /// <summary>Optional risk rating shared in the supplementary block.</summary>
     public string RiskRating { get; set; }
+
+    /// <summary>Rpt/Rsn/Cd — failure code when <see cref="Verified"/> is false (e.g. "33").</summary>
+    public string FailureReasonCode { get; set; }
+
+    /// <summary>Rpt/Rsn/Prtry — failure reason when <see cref="Verified"/> is false (e.g. "Account number mismatch").</summary>
+    public string FailureReason { get; set; }
 }
