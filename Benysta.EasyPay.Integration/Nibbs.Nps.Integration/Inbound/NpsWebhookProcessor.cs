@@ -99,7 +99,7 @@ public class NpsWebhookProcessor : INpsWebhookProcessor
         bool wasEncrypted;
         try
         {
-            wasEncrypted = NpsXmlEncryptor.DecryptDocument(document, _keys.GetInstitutionPrivateKey());
+            wasEncrypted = NpsMessageProtector.DecryptIfEncrypted(document, _keys.GetInstitutionPrivateKey());
         }
         catch (NpsSecurityException)
         {

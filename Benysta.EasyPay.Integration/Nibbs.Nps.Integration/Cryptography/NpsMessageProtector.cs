@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using System.Security.Cryptography.Xml;
 using System.Xml;
 using Microsoft.Extensions.Options;
@@ -27,11 +28,47 @@ public sealed class NpsMessageProtector : INpsMessageProtector
 
         NpsXmlSigner.Sign(document, _keys.GetInstitutionPrivateKey());
 
-        var businessElement = FindBusinessElement(document)
+        _ = FindBusinessElement(document)
             ?? throw new NpsSecurityException("Could not locate the business element to encrypt.");
-        NpsXmlEncryptor.EncryptContent(businessElement, _keys.GetNibssPublicKey(), _options.UseGcmEncryption);
+        try
+        {
+            NpsXmlEncryptor.EncryptContent(document, BusinessElementXPath, _keys.GetNibssPublicKey());
+        }
+        catch (CryptographicException ex)
+        {
+            throw new NpsSecurityException("Failed to encrypt the NPS message payload.", ex);
+        }
 
         return NpsXmlSerializer.ToXmlString(document);
+    }
+
+    /// <summary>
+    /// XPath to the business element (e.g. FIToFICstmrCdtTrf, IdVrfctnReq): the first
+    /// child of the ISO Document root that is not the XMLDSIG Signature.
+    /// </summary>
+    internal const string BusinessElementXPath =
+        "/*/*[not(local-name()='Signature' and namespace-uri()='" + SignedXml.XmlDsigNamespaceUrl + "')][1]";
+
+    /// <summary>XPath to every EncryptedData block; the encryptor binds the xenc prefix.</summary>
+    internal const string EncryptedDataXPath = "//xenc:EncryptedData";
+
+    /// <summary>
+    /// Decrypts every EncryptedData block in place. Returns false when the document
+    /// arrived unencrypted; wraps crypto failures in <see cref="NpsSecurityException"/>.
+    /// </summary>
+    internal static bool DecryptIfEncrypted(XmlDocument document, RSA privateKey)
+    {
+        if (document.GetElementsByTagName("EncryptedData", EncryptedXml.XmlEncNamespaceUrl).Count == 0)
+            return false;
+
+        try
+        {
+            return NpsXmlEncryptor.DecryptXmlElement(document, EncryptedDataXPath, privateKey);
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException or XmlException)
+        {
+            throw new NpsSecurityException("Failed to decrypt the NPS message payload.", ex);
+        }
     }
 
     public string Unprotect(string protectedXml)
@@ -40,7 +77,7 @@ public sealed class NpsMessageProtector : INpsMessageProtector
 
         var document = NpsXmlSerializer.LoadXml(protectedXml);
 
-        NpsXmlEncryptor.DecryptDocument(document, _keys.GetInstitutionPrivateKey());
+        DecryptIfEncrypted(document, _keys.GetInstitutionPrivateKey());
 
         if (_options.ValidateInboundSignatures &&
             HasSignature(document) &&
