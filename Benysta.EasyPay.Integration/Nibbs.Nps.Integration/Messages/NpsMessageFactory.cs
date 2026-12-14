@@ -133,10 +133,18 @@ public class NpsMessageFactory(IOptions<NpsOptions> options) : INpsMessageFactor
     public Acmt024Document CreateIdVerificationReport(NpsIdVerificationReportRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.Verified)
+        {
+            // A successful report must carry UpdtdPtyAndAcctId/Pty/Nm and the full KYC block.
+            ArgumentException.ThrowIfNullOrWhiteSpace(request.AccountName, nameof(request.AccountName));
+            NpsKycRules.Validate(request.AccountHolderInfo, nameof(request.AccountHolderInfo));
+        }
 
         var now = DateTime.UtcNow;
         var messageId = request.MessageId ?? NpsMessageIdGenerator.NewMessageId(options.Value.SourceId, now);
         var source = options.Value.SourceId;
+        var hasReason = !string.IsNullOrWhiteSpace(request.FailureReasonCode) ||
+                        !string.IsNullOrWhiteSpace(request.FailureReason);
 
         return new Acmt024Document
         {
@@ -169,6 +177,14 @@ public class NpsMessageFactory(IOptions<NpsOptions> options) : INpsMessageFactor
                     {
                         OriginalId = request.OriginalMessageId,
                         Verification = request.Verified,
+                        // The guide's failure sample carries Rsn/Cd and Rsn/Prtry; a success has none.
+                        Reason = request.Verified || !hasReason
+                            ? null
+                            : new VerificationReason
+                            {
+                                Code = request.FailureReasonCode ?? string.Empty,
+                                Proprietary = request.FailureReason ?? string.Empty,
+                            },
                         OriginalPartyAndAccountId = new PartyAndAccountIdentification
                         {
                             Account = new CashAccount { Id = new AccountIdentification { Iban = request.AccountNumber } },
@@ -178,21 +194,25 @@ public class NpsMessageFactory(IOptions<NpsOptions> options) : INpsMessageFactor
                             : new PartyAndAccountIdentification { Party = new Party { Name = request.AccountName } },
                     },
                 ],
-                SupplementaryData = request.AccountHolderInfo is null && string.IsNullOrEmpty(request.RiskRating)
-                    ? null
-                    : new SupplementaryData
+                // SplmtryData is always sent: populated on success, and with empty tags on a
+                // failure, exactly as the guide's success and failure samples show.
+                SupplementaryData = new SupplementaryData
+                {
+                    Envelope = new SupplementaryDataEnvelope
                     {
-                        Envelope = new SupplementaryDataEnvelope
+                        CustomData = new CustomData
                         {
-                            CustomData = new CustomData
+                            CreditorInfo = new PartyVerificationInfo
                             {
-                                CreditorInfo = request.AccountHolderInfo,
-                                TransactionInfo = string.IsNullOrEmpty(request.RiskRating)
-                                    ? null
-                                    : new TransactionInfo { RiskRating = request.RiskRating },
+                                AccountDesignation = request.AccountHolderInfo?.AccountDesignation ?? string.Empty,
+                                IdType = request.AccountHolderInfo?.IdType ?? string.Empty,
+                                IdValue = request.AccountHolderInfo?.IdValue ?? string.Empty,
+                                AccountTier = request.AccountHolderInfo?.AccountTier ?? string.Empty,
                             },
+                            TransactionInfo = new TransactionInfo { RiskRating = request.RiskRating ?? string.Empty },
                         },
                     },
+                },
             },
         };
     }
