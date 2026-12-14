@@ -55,6 +55,10 @@ public class VerificationReport
     [XmlElement("Vrfctn")]
     public bool Verification { get; set; }
 
+    /// <summary>Rsn — why the verification failed; sent only when Vrfctn is false.</summary>
+    [XmlElement("Rsn")]
+    public VerificationReason Reason { get; set; }
+
     /// <summary>OrgnlPtyAndAcctId — the account that was verified.</summary>
     [XmlElement("OrgnlPtyAndAcctId")]
     public PartyAndAccountIdentification OriginalPartyAndAccountId { get; set; }
@@ -62,4 +66,14 @@ public class VerificationReport
     /// <summary>UpdtdPtyAndAcctId — the resolved name on the account.</summary>
     [XmlElement("UpdtdPtyAndAcctId")]
     public PartyAndAccountIdentification UpdatedPartyAndAccountId { get; set; }
+}
+
+/// <summary>Rpt/Rsn — failure reason of a negative acmt.024 (e.g. Cd 33, "Account number mismatch").</summary>
+public class VerificationReason
+{
+    [XmlElement("Cd")]
+    public string Code { get; set; }
+
+    [XmlElement("Prtry")]
+    public string Proprietary { get; set; }
 }

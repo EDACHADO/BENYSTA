@@ -38,7 +38,10 @@ public sealed class InboundIdVerificationRequestHandler(
 
         // The requester (Assgnr) of the acmt.023 becomes the assignee of our acmt.024.
         var requesterAgentId = assignment.Assigner?.Agent?.FinancialInstitutionId?.ClearingSystemMemberId?.MemberId;
-        var requesterName = assignment.Assigner?.Party?.Name;
+        // Assgne/Pty/Nm is mandatory on the acmt.024; Cretr names the same sending party.
+        var requesterName = string.IsNullOrWhiteSpace(assignment.Assigner?.Party?.Name)
+            ? assignment.Creator?.Party?.Name
+            : assignment.Assigner.Party.Name;
         if (string.IsNullOrEmpty(requesterAgentId))
         {
             logger.LogWarning("Inbound acmt.023 {MessageId} has no Assgnr agent member id; cannot address the acmt.024.",
@@ -74,6 +77,8 @@ public sealed class InboundIdVerificationRequestHandler(
                 AccountName = result.AccountName,
                 AccountHolderInfo = result.AccountHolderInfo,
                 RiskRating = result.RiskRating,
+                FailureReasonCode = result.Verified ? null : result.FailureReasonCode,
+                FailureReason = result.Verified ? null : result.FailureReason,
             }), cancellationToken);
 
             if (dispatch.Status != NpsDispatchStatus.Accepted)

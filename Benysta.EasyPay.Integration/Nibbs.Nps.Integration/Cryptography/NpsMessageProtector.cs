@@ -4,6 +4,7 @@ using System.Xml;
 using Microsoft.Extensions.Options;
 using Nibbs.Nps.Integration.Abstractions;
 using Nibbs.Nps.Integration.Configuration;
+using Nibbs.Nps.Integration.Constants;
 using Nibbs.Nps.Integration.Exceptions;
 using Nibbs.Nps.Integration.Serialization;
 
@@ -63,7 +64,13 @@ public sealed class NpsMessageProtector : INpsMessageProtector
 
         try
         {
-            return NpsXmlEncryptor.DecryptXmlElement(document, EncryptedDataXPath, privateKey);
+            // NIBSS encrypts its messages with AES-256-GCM (xmlenc11#aes256-gcm, as in the
+            // guide's acmt.023/acmt.024 samples), which EncryptedXml — and therefore the
+            // guide's DecryptXmlElement — cannot decrypt. Those go to the GCM-capable path;
+            // everything else (AES-256-CBC) uses the guide's method.
+            return UsesGcm(document)
+                ? NpsXmlEncryptor.DecryptDocument(document, privateKey)
+                : NpsXmlEncryptor.DecryptXmlElement(document, EncryptedDataXPath, privateKey);
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or XmlException)
         {
@@ -99,6 +106,11 @@ public sealed class NpsMessageProtector : INpsMessageProtector
             .ChildNodes
             .OfType<XmlElement>()
             .FirstOrDefault(e => e.NamespaceURI != SignedXml.XmlDsigNamespaceUrl);
+
+    private static bool UsesGcm(XmlDocument document)
+        => document.GetElementsByTagName("EncryptionMethod", EncryptedXml.XmlEncNamespaceUrl)
+            .OfType<XmlElement>()
+            .Any(e => e.GetAttribute("Algorithm") == NpsXmlNamespaces.Aes256Gcm);
 
     private static bool HasSignature(XmlDocument document)
         => document.GetElementsByTagName("Signature", SignedXml.XmlDsigNamespaceUrl).Count > 0;
