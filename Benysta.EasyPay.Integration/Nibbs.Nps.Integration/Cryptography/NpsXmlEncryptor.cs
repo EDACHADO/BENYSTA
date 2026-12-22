@@ -21,172 +21,117 @@ public static class NpsXmlEncryptor
     private const int GcmTagSize = 16;
 
     public static void EncryptContent(XmlDocument doc, string xpathExpression, RSA publicKey)
-{
-    if (doc == null) throw new ArgumentNullException(nameof(doc));
-    if (publicKey == null) throw new ArgumentNullException(nameof(publicKey));
-
-    // STEP 1: Select the XML nodes to encrypt
-    var navigator = doc.CreateNavigator();
-    var nodeList = navigator.Select(xpathExpression);
-
-    while (nodeList.MoveNext())
     {
-        var currentNode = ((IHasXmlNode)nodeList.Current).GetNode() as XmlElement;
-        if (currentNode == null) continue;
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
+        if (publicKey == null) throw new ArgumentNullException(nameof(publicKey));
 
-        // STEP 2: Generate a random AES-256 session key
-        using (Aes aes = Aes.Create())
+        // STEP 1: Select the XML nodes to encrypt
+        var navigator = doc.CreateNavigator();
+        var nodeList = navigator.Select(xpathExpression);
+
+        while (nodeList.MoveNext())
         {
-            aes.KeySize = 256;
+            var currentNode = ((IHasXmlNode)nodeList.Current).GetNode() as XmlElement;
+            if (currentNode == null) continue;
 
-            // STEP 3: Encrypt the XML element using the AES session key
-            var encryptedXml = new EncryptedXml();
-            byte[] encryptedElement = encryptedXml.EncryptData(currentNode, aes, content: true);
-
-            // STEP 4: Encrypt the AES session key using the provided RSA public key (RSA-OAEP)
-            byte[] encryptedKey = EncryptedXml.EncryptKey(aes.Key, publicKey, useOAEP: true);
-
-            // STEP 5: Create the EncryptedData XML structure (for the element content)
-            EncryptedData edElement = new EncryptedData
+            // STEP 2: Generate a random AES-256 session key
+            using (Aes aes = Aes.Create())
             {
-                Type = EncryptedXml.XmlEncElementContentUrl,
-                EncryptionMethod = new EncryptionMethod(EncryptedXml.XmlEncAES256Url)
-            };
+                aes.KeySize = 256;
 
-            // STEP 6: Wrap the encrypted session key in an EncryptedKey element
-            EncryptedKey ek = new EncryptedKey
-            {
-                CipherData = new CipherData(encryptedKey),
-                EncryptionMethod = new EncryptionMethod(EncryptedXml.XmlEncRSAOAEPUrl)
-            };
+                // STEP 3: Encrypt the XML element using the AES session key
+                var encryptedXml = new EncryptedXml();
+                byte[] encryptedElement = encryptedXml.EncryptData(currentNode, aes, content: true);
 
-            // STEP 7: Build KeyInfo to include the encrypted session key
-            KeyInfoName kin = new KeyInfoName { Value = "EncryptedKey" };
-            KeyInfo keyInfo = new KeyInfo();
-            keyInfo.AddClause(new KeyInfoEncryptedKey(ek));
-            edElement.KeyInfo = keyInfo;
+                // STEP 4: Encrypt the AES session key using the provided RSA public key (RSA-OAEP)
+                byte[] encryptedKey = EncryptedXml.EncryptKey(aes.Key, publicKey, useOAEP: true);
 
-            // STEP 8: Attach the encrypted element data
-            edElement.CipherData.CipherValue = encryptedElement;
+                // STEP 5: Create the EncryptedData XML structure (for the element content)
+                EncryptedData edElement = new EncryptedData
+                {
+                    Type = EncryptedXml.XmlEncElementContentUrl,
+                    EncryptionMethod = new EncryptionMethod(EncryptedXml.XmlEncAES256Url)
+                };
 
-            // STEP 9: Replace the original XML element with the EncryptedData element
-            EncryptedXml.ReplaceElement(currentNode, edElement, content: true);
-        }
-    }
-}
+                // STEP 6: Wrap the encrypted session key in an EncryptedKey element
+                EncryptedKey ek = new EncryptedKey
+                {
+                    CipherData = new CipherData(encryptedKey),
+                    EncryptionMethod = new EncryptionMethod(EncryptedXml.XmlEncRSAOAEPUrl)
+                };
 
-public static bool DecryptXmlElement(XmlDocument doc, string xpathExpression, RSA privateKey)
-{
-    if (doc == null) throw new ArgumentNullException(nameof(doc));
-    if (privateKey == null) throw new ArgumentNullException(nameof(privateKey));
+                // STEP 7: Build KeyInfo to include the encrypted session key
+                KeyInfoName kin = new KeyInfoName { Value = "EncryptedKey" };
+                KeyInfo keyInfo = new KeyInfo();
+                keyInfo.AddClause(new KeyInfoEncryptedKey(ek));
+                edElement.KeyInfo = keyInfo;
 
-    // STEP 1: Setup XML namespace manager for encrypted XML
-    XmlNamespaceManager nsMgr = new XmlNamespaceManager(doc.NameTable);
-    nsMgr.AddNamespace("xenc", EncryptedXml.XmlEncNamespaceUrl);
+                // STEP 8: Attach the encrypted element data
+                edElement.CipherData.CipherValue = encryptedElement;
 
-    // STEP 2: Locate EncryptedData nodes using XPath
-    XmlNodeList encDataNodes = doc.SelectNodes(xpathExpression, nsMgr);
-    if (encDataNodes == null || encDataNodes.Count == 0)
-        throw new Exception("No EncryptedData nodes found.");
-
-    foreach (XmlElement encryptedElement in encDataNodes)
-    {
-        // STEP 3: Load the <EncryptedData> element
-        EncryptedData encryptedData = new EncryptedData();
-        encryptedData.LoadXml(encryptedElement);
-
-        // STEP 4: Extract <EncryptedKey> from KeyInfo
-        if (encryptedData.KeyInfo == null || encryptedData.KeyInfo.Count == 0)
-            throw new CryptographicException("No KeyInfo found in EncryptedData.");
-
-        EncryptedKey encryptedKey = null;
-        foreach (KeyInfoClause clause in encryptedData.KeyInfo)
-        {
-            if (clause is KeyInfoEncryptedKey keyClause)
-            {
-                encryptedKey = keyClause.EncryptedKey;
-                break;
+                // STEP 9: Replace the original XML element with the EncryptedData element
+                EncryptedXml.ReplaceElement(currentNode, edElement, content: true);
             }
         }
-        if (encryptedKey == null)
-            throw new CryptographicException("EncryptedKey not found inside KeyInfo.");
-
-        // STEP 5: Decrypt AES session key with RSA private key
-        byte[] sessionKey = EncryptedXml.DecryptKey(
-            encryptedKey.CipherData.CipherValue,
-            privateKey,
-            useOAEP: true
-        );
-
-        // STEP 6: Use AES session key to decrypt the XML data
-        using (Aes aesAlg = Aes.Create())
-        {
-            aesAlg.Key = sessionKey;
-            EncryptedXml exml = new EncryptedXml();
-            byte[] decryptedData = exml.DecryptData(encryptedData, aesAlg);
-
-            // STEP 7: Replace the encrypted XML content with decrypted plaintext
-            exml.ReplaceData(encryptedElement, decryptedData);
-        }
     }
 
-    return true;
-}
+    public static bool DecryptXmlElement(XmlDocument doc, string xpathExpression, RSA privateKey)
+    {
+        if (doc == null) throw new ArgumentNullException(nameof(doc));
+        if (privateKey == null) throw new ArgumentNullException(nameof(privateKey));
 
-    /// <summary>
-    /// Encrypts the content of <paramref name="element"/> in place using an AES-256
-    /// session key wrapped with the recipient's RSA public key (RSA-OAEP).
-    /// </summary>
-    // public static void EncryptContent(XmlElement element, RSA recipientPublicKey, bool useGcm = false)
-    // {
-    //     ArgumentNullException.ThrowIfNull(element);
-    //     ArgumentNullException.ThrowIfNull(recipientPublicKey);
+        // STEP 1: Setup XML namespace manager for encrypted XML
+        XmlNamespaceManager nsMgr = new XmlNamespaceManager(doc.NameTable);
+        nsMgr.AddNamespace("xenc", EncryptedXml.XmlEncNamespaceUrl);
 
-    //     try
-    //     {
-    //         using var aes = Aes.Create();
-    //         aes.KeySize = 256;
+        // STEP 2: Locate EncryptedData nodes using XPath
+        XmlNodeList encDataNodes = doc.SelectNodes(xpathExpression, nsMgr);
+        if (encDataNodes == null || encDataNodes.Count == 0)
+            throw new Exception("No EncryptedData nodes found.");
 
-    //         byte[] cipherValue;
-    //         string encryptionAlgorithm;
-    //         if (useGcm)
-    //         {
-    //             cipherValue = EncryptContentGcm(element, aes.Key);
-    //             encryptionAlgorithm = NpsXmlNamespaces.Aes256Gcm;
-    //         }
-    //         else
-    //         {
-    //             var encryptedXml = new EncryptedXml();
-    //             cipherValue = encryptedXml.EncryptData(element, aes, content: true);
-    //             encryptionAlgorithm = EncryptedXml.XmlEncAES256Url;
-    //         }
+        foreach (XmlElement encryptedElement in encDataNodes)
+        {
+            // STEP 3: Load the <EncryptedData> element
+            EncryptedData encryptedData = new EncryptedData();
+            encryptedData.LoadXml(encryptedElement);
 
-    //         var wrappedKey = EncryptedXml.EncryptKey(aes.Key, recipientPublicKey, useOAEP: true);
+            // STEP 4: Extract <EncryptedKey> from KeyInfo
+            if (encryptedData.KeyInfo == null || encryptedData.KeyInfo.Count == 0)
+                throw new CryptographicException("No KeyInfo found in EncryptedData.");
 
-    //         var encryptedData = new EncryptedData
-    //         {
-    //             Type = EncryptedXml.XmlEncElementContentUrl,
-    //             EncryptionMethod = new EncryptionMethod(encryptionAlgorithm),
-    //         };
+            EncryptedKey encryptedKey = null;
+            foreach (KeyInfoClause clause in encryptedData.KeyInfo)
+            {
+                if (clause is KeyInfoEncryptedKey keyClause)
+                {
+                    encryptedKey = keyClause.EncryptedKey;
+                    break;
+                }
+            }
+            if (encryptedKey == null)
+                throw new CryptographicException("EncryptedKey not found inside KeyInfo.");
 
-    //         var encryptedKey = new EncryptedKey
-    //         {
-    //             CipherData = new CipherData(wrappedKey),
-    //             EncryptionMethod = new EncryptionMethod(EncryptedXml.XmlEncRSAOAEPUrl),
-    //         };
+            // STEP 5: Decrypt AES session key with RSA private key
+            byte[] sessionKey = EncryptedXml.DecryptKey(
+                encryptedKey.CipherData.CipherValue,
+                privateKey,
+                useOAEP: true
+            );
 
-    //         var keyInfo = new KeyInfo();
-    //         keyInfo.AddClause(new KeyInfoEncryptedKey(encryptedKey));
-    //         encryptedData.KeyInfo = keyInfo;
-    //         encryptedData.CipherData.CipherValue = cipherValue;
+            // STEP 6: Use AES session key to decrypt the XML data
+            using (Aes aesAlg = Aes.Create())
+            {
+                aesAlg.Key = sessionKey;
+                EncryptedXml exml = new EncryptedXml();
+                byte[] decryptedData = exml.DecryptData(encryptedData, aesAlg);
 
-    //         EncryptedXml.ReplaceElement(element, encryptedData, content: true);
-    //     }
-    //     catch (CryptographicException ex)
-    //     {
-    //         throw new NpsSecurityException("Failed to encrypt the NPS message payload.", ex);
-    //     }
-    // }
+                // STEP 7: Replace the encrypted XML content with decrypted plaintext
+                exml.ReplaceData(encryptedElement, decryptedData);
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>
     /// Decrypts every EncryptedData element in <paramref name="document"/> in place,
