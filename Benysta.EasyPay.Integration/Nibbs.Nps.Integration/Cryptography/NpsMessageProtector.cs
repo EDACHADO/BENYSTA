@@ -25,7 +25,13 @@ public sealed class NpsMessageProtector : INpsMessageProtector
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(plainXml);
 
-        var document = NpsXmlSerializer.LoadXml(plainXml);
+        // As NIBSS instructs: load the request into an XmlDocument with whitespace preserved,
+        // sign it with our private key, encrypt it with the NIBSS public key, then send its OuterXml.
+        var document = new XmlDocument { PreserveWhitespace = true };
+        using (var reader = new StringReader(plainXml))
+        {
+            document.Load(reader);
+        }
 
         NpsXmlSigner.Sign(document, _keys.GetInstitutionPrivateKey());
 
@@ -40,7 +46,7 @@ public sealed class NpsMessageProtector : INpsMessageProtector
             throw new NpsSecurityException("Failed to encrypt the NPS message payload.", ex);
         }
 
-        return NpsXmlSerializer.ToXmlString(document);
+        return document.OuterXml;
     }
 
     /// <summary>
