@@ -30,6 +30,7 @@ public class NameEnquiryEncryptionTests
 
         var protectedXml = TestData.Protector(keys).Protect(plain);
 
+        Assert.StartsWith("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?><ns2:Document", protectedXml);
         Assert.Contains("<IdVrfctnReq><EncryptedData", protectedXml);
         Assert.Contains("http://www.w3.org/2001/04/xmlenc#aes256-cbc", protectedXml);
         Assert.DoesNotContain(TestData.SyntheticAccountNumber, protectedXml);
